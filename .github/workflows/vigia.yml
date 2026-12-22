@@ -1,0 +1,57 @@
+name: Vigia Assistente Diniz
+
+# Testa o assistente, o painel e o banco a cada 5 minutos.
+# Se algo falhar 3 vezes seguidas (com 20 s de intervalo), a execução fica vermelha
+# e o GitHub manda um e-mail para o dono da conta. Não usa nenhuma senha ou chave.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+    - cron: "17 12 1 * *" # mensal: mantém o vigia ativo (o GitHub pausa rotinas de repositórios parados há 60 dias)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  vigiar:
+    if: github.event.schedule != '17 12 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Assistente no ar
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o v.json -w "%{http_code}" --max-time 20 "https://agente-diniz.gutolaps.workers.dev/versao?vigia=$RANDOM") || code=000
+            if [ "$code" = "200" ] && grep -q '"versao"' v.json; then echo "OK: $(cat v.json | head -c 80)"; exit 0; fi
+            echo "Tentativa $i falhou (HTTP $code)"; sleep 20
+          done
+          echo "::error::Assistente Diniz fora do ar (HTTP $code)"; exit 1
+      - name: Painel no ar
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o p.html -w "%{http_code}" --max-time 20 "https://agente-diniz.gutolaps.workers.dev/painel?vigia=$RANDOM") || code=000
+            if [ "$code" = "200" ] && grep -q 'Assistente Diniz' p.html; then echo "OK"; exit 0; fi
+            echo "Tentativa $i falhou (HTTP $code)"; sleep 20
+          done
+          echo "::error::Painel fora do ar (HTTP $code)"; exit 1
+      - name: Banco de dados e atendimento ao vivo
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o s.json -w "%{http_code}" --max-time 20 "https://agente-diniz.gutolaps.workers.dev/aovivo/status?vigia=$RANDOM") || code=000
+            if [ "$code" = "200" ] && ! grep -q '"banco_fora":true' s.json; then echo "OK"; exit 0; fi
+            echo "Tentativa $i falhou (HTTP $code): $(head -c 200 s.json 2>/dev/null)"; sleep 20
+          done
+          echo "::error::Banco principal fora (o assistente pode estar usando a reserva ou mandando para o WhatsApp)"; exit 1
+
+  manter-ativo:
+    if: github.event.schedule == '17 12 1 * *'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Registro mensal
+        run: |
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > ultimo-registro.txt
+          git config user.name "vigia"
+          git config user.email "vigia@users.noreply.github.com"
+          git add ultimo-registro.txt
+          git commit -m "Registro mensal do vigia" && git push
